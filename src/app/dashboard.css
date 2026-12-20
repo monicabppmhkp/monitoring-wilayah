@@ -205,11 +205,14 @@
   border-radius: 9999px;
   font-size: 0.7rem;
   font-weight: 600;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
 }
 
 .role-badge-user {
   background-color: #1e293b;
-  color: #94a3b8;
+  color: #cbd5e1;
   border: 1px solid #334155;
 }
 
@@ -881,28 +884,40 @@
     gap: 0.6rem;
   }
 
-  .cert-donut-card,
-  .cert-donut-card.is-minimized {
-    position: static;
-    width: 100%;
-    max-width: 100%;
-    order: -1;
-    box-shadow: none;
+  .map-svg {
+    order: 1;
+    min-height: 290px;
   }
 
   .map-tooltip {
+    order: 2;
     position: static;
     max-width: 100%;
   }
 
-  .map-svg {
-    min-height: 210px;
+  .cert-donut-card,
+  .cert-donut-card.is-minimized {
+    order: 3;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-shadow: none;
   }
 
   .map-legend {
+    order: 4;
     flex-direction: column;
     align-items: flex-start;
     gap: 0.55rem;
+  }
+
+  .role-badge,
+  .dash-subtitle {
+    color: #334155 !important;
+  }
+
+  .role-badge-admin {
+    color: #38bdf8 !important;
   }
 
   .modal-grid-2,

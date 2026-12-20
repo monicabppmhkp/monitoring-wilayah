@@ -1,11 +1,36 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { geoMercator, geoPath, type GeoPermissibleObjects } from 'd3-geo';
-import baliGeoJson from '@/data/bali-regencies.json';
 import { supabase, type BaliRegencyRow } from '@/lib/supabase';
+import {
+  RegionFocusModal,
+  type MapWilayahRecord,
+} from '@/components/BaliAdminMapClient';
 import '@/app/dashboard.css';
+
+const BaliAdminMapClient = dynamic(
+  () => import('@/components/BaliAdminMapClient'),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        style={{
+          padding: '2.25rem 1rem',
+          textAlign: 'center',
+          color: '#94a3b8',
+          fontSize: '0.82rem',
+          backgroundColor: 'rgba(15, 23, 42, 0.55)',
+          borderRadius: '0.75rem',
+          border: '1px solid rgba(148, 163, 184, 0.16)',
+        }}
+      >
+        Memuat peta Bali...
+      </div>
+    ),
+  }
+);
 
 const DASHBOARD_CONFIG = {
   appTitle: 'Sebaran Sertifikasi',
@@ -38,18 +63,6 @@ const JENIS_SERTIFIKASI_OPTIONS = [
   'SPDI',
 ];
 
-const CERT_DONUT_COLORS: Record<string, string> = {
-  CBIB: '#ec4899',
-  CPIB: '#0284c7',
-  CPPIB: '#f97316',
-  CPOIB: '#10b981',
-  CDOIB: '#8b5cf6',
-  'CPIB Kapal': '#eab308',
-  HACCP: '#ef4444',
-  SKP: '#14b8a6',
-  SPDI: '#6366f1',
-};
-
 const BULAN_OPTIONS = [
   'Januari',
   'Februari',
@@ -68,23 +81,6 @@ const BULAN_OPTIONS = [
 const ADMIN_STORAGE_KEY = 'bali_scpb_admin_session';
 const ADMIN_WELCOME_KEY = 'bali_scpb_admin_welcome';
 const ADMIN_PIN = process.env.NEXT_PUBLIC_ADMIN_PIN || '123456';
-
-const SVG_WIDTH = 960;
-const SVG_HEIGHT = 360;
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 6;
-const ZOOM_STEP = 0.5;
-
-interface GeoFeatureItem {
-  type: 'Feature';
-  properties?: Record<string, unknown>;
-  geometry: GeoPermissibleObjects;
-}
-
-interface GeoCollectionData {
-  type: 'FeatureCollection';
-  features?: GeoFeatureItem[];
-}
 
 type ExpiryStatus = 'green' | 'yellow' | 'red';
 
@@ -118,31 +114,6 @@ function getRegionKey(name: string): string {
   if (lower.includes('denpasar')) return 'denpasar';
   if (lower.includes('klungkung')) return 'klungkung';
   return lower.replace(/[^a-z0-9]+/g, '-');
-}
-
-function extractFeatureLabel(props?: Record<string, unknown>): string {
-  if (!props) return 'Wilayah Bali';
-  const candidates = [
-    props.NAME_2,
-    props.name_2,
-    props.kabkot,
-    props.KABKOT,
-    props.WADMKK,
-    props.NAME,
-    props.name,
-  ];
-  for (const c of candidates) {
-    if (typeof c === 'string' && c.trim()) return c.trim();
-  }
-  return 'Wilayah Bali';
-}
-
-function getOceanBlueShade(count: number): string {
-  if (count >= 12) return '#0369a1';
-  if (count >= 7) return '#0284c7';
-  if (count >= 4) return '#0ea5e9';
-  if (count > 0) return '#38bdf8';
-  return '#24334a';
 }
 
 function isValidBaliCoords(
@@ -234,7 +205,9 @@ function getExpiryInfo(validUntilStr: string | null | undefined): ExpiryInfo {
   }
   exp.setHours(0, 0, 0, 0);
 
-  const daysLeft = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  const daysLeft = Math.ceil(
+    (exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+  );
 
   if (daysLeft <= 30) {
     return {
@@ -268,304 +241,6 @@ function getExpiryInfo(validUntilStr: string | null | undefined): ExpiryInfo {
   };
 }
 
-interface CertDonutChartProps {
-  items: WilayahRecord[];
-  scopeLabel: string;
-  activeCertType: string;
-  onSelectCertType: (certType: string) => void;
-}
-
-function CertDonutOverlayCard({
-  items,
-  scopeLabel,
-  activeCertType,
-  onSelectCertType,
-}: CertDonutChartProps) {
-  const [minimized, setMinimized] = useState(false);
-
-  const chartStats = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const jenis of JENIS_SERTIFIKASI_OPTIONS) {
-      counts[jenis] = 0;
-    }
-
-    for (const row of items) {
-      const rawJenis = getCertificationType(row).toLowerCase();
-      if (!rawJenis) continue;
-      const matched = JENIS_SERTIFIKASI_OPTIONS.find(
-        (opt) => opt.toLowerCase() === rawJenis
-      );
-      if (matched) {
-        counts[matched] += 1;
-      }
-    }
-
-    const total = Object.values(counts).reduce((acc, n) => acc + n, 0);
-    let cumulativePct = 0;
-
-    const slices = JENIS_SERTIFIKASI_OPTIONS.map((jenis) => {
-      const count = counts[jenis];
-      const pct = total > 0 ? (count / total) * 100 : 0;
-      const startPct = cumulativePct;
-      cumulativePct += pct;
-      return {
-        jenis,
-        count,
-        pct,
-        startPct,
-        color: CERT_DONUT_COLORS[jenis] || '#38bdf8',
-      };
-    });
-
-    return {
-      total,
-      slices,
-      activeSlices: slices.filter((s) => s.count > 0),
-    };
-  }, [items]);
-
-  const size = 132;
-  const strokeWidth = 28;
-  const center = size / 2;
-  const radius = center - strokeWidth / 2;
-  const circumference = 2 * Math.PI * radius;
-
-  return (
-    <div
-      onClick={(e) => e.stopPropagation()}
-      className={`cert-donut-card ${minimized ? 'is-minimized' : ''}`}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.45rem',
-          marginBottom: minimized ? 0 : '0.45rem',
-        }}
-      >
-        <div>
-          <div
-            style={{
-              fontSize: '0.7rem',
-              fontWeight: 800,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              color: '#f8fafc',
-              lineHeight: 1.2,
-            }}
-          >
-            Jenis Sertifikasi
-          </div>
-          <div style={{ fontSize: '0.64rem', color: '#94a3b8', marginTop: '0.1rem' }}>
-            {scopeLabel} • <strong style={{ color: '#5eead4' }}>{chartStats.total} data</strong>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setMinimized((m) => !m)}
-          title={minimized ? 'Tampilkan Grafik' : 'Perkecil Grafik'}
-          style={{
-            background: 'rgba(30, 41, 59, 0.85)',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-            borderRadius: '0.35rem',
-            color: '#cbd5e1',
-            fontSize: '0.65rem',
-            padding: '0.15rem 0.4rem',
-            cursor: 'pointer',
-            lineHeight: 1.2,
-          }}
-        >
-          {minimized ? 'Buka' : '−'}
-        </button>
-      </div>
-
-      {!minimized && (
-        <>
-          {chartStats.total === 0 ? (
-            <div
-              style={{
-                padding: '0.85rem 0.4rem',
-                textAlign: 'center',
-                fontSize: '0.68rem',
-                color: '#64748b',
-                border: '1px dashed rgba(148, 163, 184, 0.18)',
-                borderRadius: '0.5rem',
-              }}
-            >
-              Belum ada data sertifikasi
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}>
-              <div
-                style={{
-                  position: 'relative',
-                  width: `${size}px`,
-                  height: `${size}px`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-                  <g transform={`rotate(-90 ${center} ${center})`}>
-                    {chartStats.activeSlices.map((slice) => {
-                      const dashLength = (slice.pct / 100) * circumference;
-                      const dashOffset = -((slice.startPct / 100) * circumference);
-                      const isSelected = activeCertType === slice.jenis;
-                      const isDimmed =
-                        activeCertType !== 'all' && activeCertType !== slice.jenis;
-
-                      return (
-                        <circle
-                          key={slice.jenis}
-                          r={radius}
-                          cx={center}
-                          cy={center}
-                          fill="transparent"
-                          stroke={slice.color}
-                          strokeWidth={isSelected ? strokeWidth + 3 : strokeWidth}
-                          strokeDasharray={`${dashLength} ${circumference}`}
-                          strokeDashoffset={dashOffset}
-                          opacity={isDimmed ? 0.35 : 1}
-                          style={{
-                            cursor: 'pointer',
-                            transition: 'opacity 0.2s ease, stroke-width 0.2s ease',
-                          }}
-                          onClick={() => onSelectCertType(slice.jenis)}
-                        />
-                      );
-                    })}
-                  </g>
-
-                  {chartStats.activeSlices.map((slice) => {
-                    if (slice.pct < 9) return null;
-                    const midPct = slice.startPct + slice.pct / 2;
-                    const angleRad = ((midPct / 100) * 360 - 90) * (Math.PI / 180);
-                    const lx = center + radius * Math.cos(angleRad);
-                    const ly = center + radius * Math.sin(angleRad);
-
-                    return (
-                      <text
-                        key={`pct-${slice.jenis}`}
-                        x={lx}
-                        y={ly}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fill="#070b14"
-                        fontSize="8.5"
-                        fontWeight="800"
-                        style={{ pointerEvents: 'none', userSelect: 'none' }}
-                      >
-                        {Math.round(slice.pct)}%
-                      </text>
-                    );
-                  })}
-                </svg>
-
-                <div
-                  style={{
-                    position: 'absolute',
-                    pointerEvents: 'none',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    textAlign: 'center',
-                  }}
-                >
-                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#f8fafc' }}>
-                    {chartStats.total}
-                  </span>
-                  <span style={{ fontSize: '0.58rem', color: '#94a3b8' }}>Total</span>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  width: '100%',
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                  gap: '0.25rem',
-                }}
-              >
-                {chartStats.slices.map((slice) => {
-                  const isSelected = activeCertType === slice.jenis;
-                  return (
-                    <button
-                      key={slice.jenis}
-                      type="button"
-                      onClick={() => onSelectCertType(slice.jenis)}
-                      title={`${slice.jenis}: ${slice.count} data (${slice.pct.toFixed(1)}%)`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.2rem',
-                        padding: '0.2rem 0.32rem',
-                        borderRadius: '0.35rem',
-                        border: isSelected
-                          ? `1px solid ${slice.color}`
-                          : '1px solid rgba(148, 163, 184, 0.14)',
-                        backgroundColor: isSelected
-                          ? 'rgba(30, 41, 59, 0.95)'
-                          : 'rgba(15, 23, 42, 0.75)',
-                        color: '#f8fafc',
-                        cursor: 'pointer',
-                        fontSize: '0.6rem',
-                        textAlign: 'left',
-                      }}
-                    >
-                      <span
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.22rem',
-                          minWidth: 0,
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: '0.45rem',
-                            height: '0.45rem',
-                            borderRadius: '999px',
-                            backgroundColor: slice.color,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <span
-                          style={{
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {slice.jenis}
-                        </span>
-                      </span>
-                      <span
-                        style={{
-                          color: slice.count > 0 ? '#e2e8f0' : '#64748b',
-                          fontWeight: 700,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {slice.count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 export default function UserDashboardPage() {
   const router = useRouter();
 
@@ -575,7 +250,7 @@ export default function UserDashboardPage() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [hoveredRow, setHoveredRow] = useState<WilayahRecord | null>(null);
+  const [focusedModalRegionKey, setFocusedModalRegionKey] = useState<string | null>(null);
 
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
@@ -591,15 +266,10 @@ export default function UserDashboardPage() {
   const [expandedRegionKey, setExpandedRegionKey] = useState<string | null>(null);
   const [pageSizePerGroup, setPageSizePerGroup] = useState<number>(5);
 
-  const [zoomScale, setZoomScale] = useState(1);
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const movedDistanceRef = useRef(0);
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setFocusedModalRegionKey(null);
         setPinModalOpen(false);
         setSidebarOpen(false);
       }
@@ -715,7 +385,10 @@ export default function UserDashboardPage() {
 
   const cardFilteredRows = useMemo(() => {
     return periodAndTypeFilteredRows.filter((r) => {
-      if (filterRegencyKey !== 'all' && getRegionKey(r.regency_name) !== filterRegencyKey) {
+      if (
+        filterRegencyKey !== 'all' &&
+        getRegionKey(r.regency_name) !== filterRegencyKey
+      ) {
         return false;
       }
       return true;
@@ -728,63 +401,15 @@ export default function UserDashboardPage() {
 
   const donutScopeLabel = useMemo(() => {
     if (filterRegencyKey === 'all') return 'Seluruh Bali';
-    const found = BALI_REGENCIES.find((reg) => getRegionKey(reg) === filterRegencyKey);
+    const found = BALI_REGENCIES.find(
+      (reg) => getRegionKey(reg) === filterRegencyKey
+    );
     return found || filterRegencyKey;
   }, [filterRegencyKey]);
 
   const handleToggleCertFromDonut = (certType: string) => {
     setFilterCertType((prev) => (prev === certType ? 'all' : certType));
   };
-
-  const handleZoomIn = () => {
-    setZoomScale((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))));
-  };
-
-  const handleZoomOut = () => {
-    setZoomScale((prev) => {
-      const next = Math.max(MIN_ZOOM, Number((prev - ZOOM_STEP).toFixed(2)));
-      if (next === MIN_ZOOM) {
-        setPanOffset({ x: 0, y: 0 });
-      }
-      return next;
-    });
-  };
-
-  const handleResetZoom = () => {
-    setZoomScale(MIN_ZOOM);
-    setPanOffset({ x: 0, y: 0 });
-    dragOriginRef.current = null;
-    setIsDragging(false);
-  };
-
-  const handleMapPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (zoomScale <= MIN_ZOOM) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    movedDistanceRef.current = 0;
-    dragOriginRef.current = {
-      x: e.clientX - panOffset.x,
-      y: e.clientY - panOffset.y,
-    };
-    setIsDragging(true);
-  };
-
-  const handleMapPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragOriginRef.current) return;
-    const nextX = e.clientX - dragOriginRef.current.x;
-    const nextY = e.clientY - dragOriginRef.current.y;
-    movedDistanceRef.current = Math.hypot(nextX - panOffset.x, nextY - panOffset.y);
-    setPanOffset({ x: nextX, y: nextY });
-  };
-
-  const handleMapPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    dragOriginRef.current = null;
-    setIsDragging(false);
-  };
-
-  const wasDragged = () => movedDistanceRef.current > 5;
 
   const grandTotal = useMemo(() => cardFilteredRows.length, [cardFilteredRows]);
 
@@ -793,6 +418,15 @@ export default function UserDashboardPage() {
     for (const r of cardFilteredRows) {
       const key = getRegionKey(r.regency_name);
       map[key] = (map[key] || 0) + 1;
+    }
+    return map;
+  }, [cardFilteredRows]);
+
+  const firstRowByRegionKey = useMemo(() => {
+    const map: Record<string, WilayahRecord> = {};
+    for (const r of cardFilteredRows) {
+      const key = getRegionKey(r.regency_name);
+      if (!map[key]) map[key] = r;
     }
     return map;
   }, [cardFilteredRows]);
@@ -902,107 +536,7 @@ export default function UserDashboardPage() {
     setExpandedRegionKey((prev) => (prev === key ? null : key));
   };
 
-  const geoRenderData = useMemo(() => {
-    const collection = baliGeoJson as unknown as GeoCollectionData;
-    const features = Array.isArray(collection?.features) ? collection.features : [];
-
-    if (features.length === 0) {
-      return {
-        shapes: [] as Array<{ key: string; label: string; d: string }>,
-        centroids: {} as Record<string, [number, number]>,
-        projectPoint: null as ((lon: number, lat: number) => [number, number] | null) | null,
-      };
-    }
-
-    const featureCollectionObj: GeoPermissibleObjects = {
-      type: 'FeatureCollection',
-      features,
-    } as unknown as GeoPermissibleObjects;
-
-    const projection = geoMercator().fitSize(
-      [SVG_WIDTH, SVG_HEIGHT],
-      featureCollectionObj
-    );
-    const pathGenerator = geoPath().projection(projection);
-
-    const shapes: Array<{ key: string; label: string; d: string }> = [];
-    const centroids: Record<string, [number, number]> = {};
-
-    for (const feature of features) {
-      const label = extractFeatureLabel(feature.properties);
-      const key = getRegionKey(label);
-      const d = pathGenerator(feature.geometry) || '';
-
-      if (d) {
-        shapes.push({ key, label, d });
-      }
-
-      if (!centroids[key]) {
-        const c = pathGenerator.centroid(feature.geometry);
-        if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])) {
-          centroids[key] = [c[0], c[1]];
-        }
-      }
-    }
-
-    const projectPoint = (lon: number, lat: number): [number, number] | null => {
-      const pt = projection([lon, lat]);
-      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
-      return [pt[0], pt[1]];
-    };
-
-    return { shapes, centroids, projectPoint };
-  }, []);
-
-  const mapMarkers = useMemo(() => {
-    const markers: Array<{
-      row: WilayahRecord;
-      x: number;
-      y: number;
-      isExactCoord: boolean;
-      expiry: ExpiryInfo;
-    }> = [];
-
-    for (const r of cardFilteredRows) {
-      const hasCoords =
-        isValidBaliCoords(r.latitude, r.longitude) && !!geoRenderData.projectPoint;
-      const key = getRegionKey(r.regency_name);
-      const regionCount = countByKey[key] || 0;
-
-      if (!hasCoords && regionCount <= 0) continue;
-
-      let pos: [number, number] | null = null;
-      if (hasCoords && geoRenderData.projectPoint) {
-        pos = geoRenderData.projectPoint(r.longitude!, r.latitude!);
-      }
-      if (!pos) {
-        pos = geoRenderData.centroids[key] || null;
-      }
-      if (!pos) continue;
-
-      const rawExpiry = getExpiryInfo(r.valid_until);
-      const isRegionFocused = filterRegencyKey !== 'all' && key === filterRegencyKey;
-
-      markers.push({
-        row: r,
-        x: pos[0],
-        y: pos[1],
-        isExactCoord: hasCoords,
-        expiry: {
-          ...rawExpiry,
-          blinkClass: isRegionFocused ? rawExpiry.blinkClass : '',
-        },
-      });
-    }
-
-    return markers;
-  }, [cardFilteredRows, geoRenderData, countByKey, filterRegencyKey]);
-
   const selectedRow = rows.find((r) => r.id === selectedId) || null;
-  const svgTransform = `translate(${SVG_WIDTH / 2 + panOffset.x}, ${
-    SVG_HEIGHT / 2 + panOffset.y
-  }) scale(${zoomScale}) translate(${-SVG_WIDTH / 2}, ${-SVG_HEIGHT / 2})`;
-  const detailShrinkFactor = Math.pow(zoomScale, 1.15);
 
   return (
     <div className="app-shell">
@@ -1116,7 +650,9 @@ export default function UserDashboardPage() {
                   {grandTotal.toLocaleString('id-ID')} data
                 </span>
                 <span>•</span>
-                <span className="summary-pill-active">{activeRegions} wilayah aktif</span>
+                <span className="summary-pill-active">
+                  {activeRegions} wilayah aktif
+                </span>
               </div>
             </div>
 
@@ -1240,283 +776,30 @@ export default function UserDashboardPage() {
               )}
             </div>
 
-            {/* PETA FULL DENGAN GRAFIK DONUT DI UJUNG KIRI ATAS */}
+            {/* PETA FULL DENGAN GRAFIK DONUT */}
             <div className="map-stage-wrap">
-              <div className="map-panel" style={{ width: '100%' }}>
-                <CertDonutOverlayCard
-                  items={donutSourceRows}
-                  scopeLabel={donutScopeLabel}
-                  activeCertType={filterCertType}
-                  onSelectCertType={handleToggleCertFromDonut}
-                />
-
-                {hoveredRow && (() => {
-                  const hoverExpiry = getExpiryInfo(hoveredRow.valid_until);
-                  return (
-                    <div className="map-tooltip">
-                      <div className="map-tooltip-name">
-                        {hoveredRow.notes ? hoveredRow.notes : hoveredRow.regency_name}
-                      </div>
-                      {hoveredRow.notes && (
-                        <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                          {hoveredRow.regency_name}
-                        </div>
-                      )}
-                      {getCertificationType(hoveredRow) && (
-                        <div style={{ fontSize: '0.72rem', color: '#38bdf8', fontWeight: 700, marginTop: '2px' }}>
-                          Jenis: {getCertificationType(hoveredRow)}
-                        </div>
-                      )}
-                      {getCommodityScope(hoveredRow) && (
-                        <div className="map-tooltip-count">
-                          {getCommodityScope(hoveredRow)}
-                        </div>
-                      )}
-                      {getCertificationGrade(hoveredRow) && (
-                        <div style={{ fontSize: '0.72rem', color: '#5eead4', marginTop: '2px' }}>
-                          Grade: {getCertificationGrade(hoveredRow)}
-                        </div>
-                      )}
-                      <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
-                        Masa Berlaku: {formatDateId(hoveredRow.valid_from)} s.d.{' '}
-                        {formatDateId(hoveredRow.valid_until)}
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: hoverExpiry.color, fontWeight: 700, marginTop: '2px' }}>
-                        Status: {hoverExpiry.label}
-                      </div>
-                      {hoveredRow.address && (
-                        <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginTop: '2px' }}>
-                          {hoveredRow.address}
-                        </div>
-                      )}
-                      {isValidBaliCoords(hoveredRow.latitude, hoveredRow.longitude) && (
-                        <div style={{ fontSize: '0.7rem', color: '#5eead4', marginTop: '2px' }}>
-                          {hoveredRow.latitude}, {hoveredRow.longitude}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                <svg
-                  viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-                  className="map-svg"
-                  style={{
-                    width: '100%',
-                    height: 'auto',
-                    cursor:
-                      zoomScale > MIN_ZOOM
-                        ? isDragging
-                          ? 'grabbing'
-                          : 'grab'
-                        : 'default',
-                    touchAction: zoomScale > MIN_ZOOM ? 'none' : 'pan-y',
-                    userSelect: 'none',
-                  }}
-                  onPointerDown={handleMapPointerDown}
-                  onPointerMove={handleMapPointerMove}
-                  onPointerUp={handleMapPointerUp}
-                  onPointerCancel={handleMapPointerUp}
-                >
-                  <g
-                    transform={svgTransform}
-                    style={{ transition: isDragging ? 'none' : 'transform 0.12s ease-out' }}
-                  >
-                    <g
-                      stroke="#0e1522"
-                      strokeWidth={1.5 / Math.sqrt(zoomScale)}
-                      strokeLinejoin="round"
-                    >
-                      {geoRenderData.shapes.map((shape, idx) => {
-                        const val = countByKey[shape.key] ?? 0;
-                        const matchRow =
-                          cardFilteredRows.find(
-                            (r) => getRegionKey(r.regency_name) === shape.key
-                          ) || null;
-                        const isSelected = matchRow && selectedId === matchRow.id;
-                        const dimmedByFilter =
-                          filterRegencyKey !== 'all' && shape.key !== filterRegencyKey;
-                        return (
-                          <path
-                            key={`${shape.key}-${idx}`}
-                            d={shape.d}
-                            fill={getOceanBlueShade(val)}
-                            opacity={
-                              dimmedByFilter ? 0.22 : selectedId && !isSelected ? 0.45 : 1
-                            }
-                            style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
-                            onClick={() => {
-                              if (wasDragged()) return;
-                              const nextRegKey =
-                                filterRegencyKey === shape.key ? 'all' : shape.key;
-                              setFilterRegencyKey(nextRegKey);
-                              setExpandedRegionKey(nextRegKey !== 'all' ? nextRegKey : null);
-                              if (matchRow) {
-                                setSelectedId(selectedId === matchRow.id ? null : matchRow.id);
-                              }
-                            }}
-                            onMouseEnter={() => {
-                              if (matchRow) {
-                                setHoveredRow(matchRow);
-                              } else {
-                                setHoveredRow({
-                                  id: shape.key,
-                                  regency_name: shape.label,
-                                  vessel_count: 0,
-                                  location_label: 'Provinsi Bali',
-                                  notes: '',
-                                  updated_at: '',
-                                });
-                              }
-                            }}
-                            onMouseLeave={() => setHoveredRow(null)}
-                          />
-                        );
-                      })}
-                    </g>
-
-                    {mapMarkers.map(({ row: r, x, y, isExactCoord, expiry }) => {
-                      const active = selectedId === r.id;
-                      const baseRadius = active ? 7.2 : isExactCoord ? 5.2 : 4.8;
-                      const markerRadius = Math.max(1.2, baseRadius / detailShrinkFactor);
-                      return (
-                        <g
-                          key={r.id}
-                          transform={`translate(${x}, ${y})`}
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            if (wasDragged()) return;
-                            setSelectedId(active ? null : r.id);
-                          }}
-                          onMouseEnter={() => setHoveredRow(r)}
-                          onMouseLeave={() => setHoveredRow(null)}
-                        >
-                          <circle
-                            r={markerRadius}
-                            fill={expiry.color}
-                            stroke={active ? '#ffffff' : '#0e1522'}
-                            strokeWidth={Math.max(0.35, (active ? 1.6 : 1.15) / detailShrinkFactor)}
-                            className={expiry.blinkClass || undefined}
-                          />
-                        </g>
-                      );
-                    })}
-                  </g>
-                </svg>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.5rem',
-                    marginTop: '0.5rem',
-                    marginBottom: '0.25rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.25rem',
-                      backgroundColor: 'rgba(15, 23, 42, 0.92)',
-                      border: '1px solid rgba(148, 163, 184, 0.25)',
-                      borderRadius: '0.5rem',
-                      padding: '0.25rem',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      title="Zoom Out"
-                      aria-label="Zoom Out"
-                      onClick={handleZoomOut}
-                      disabled={zoomScale <= MIN_ZOOM}
-                      className="btn-mini btn-mini-edit"
-                      style={{ opacity: zoomScale <= MIN_ZOOM ? 0.4 : 1 }}
-                    >
-                      −
-                    </button>
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        color: '#e2e8f0',
-                        minWidth: '2.5rem',
-                        textAlign: 'center',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {Math.round(zoomScale * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      title="Zoom In"
-                      aria-label="Zoom In"
-                      onClick={handleZoomIn}
-                      disabled={zoomScale >= MAX_ZOOM}
-                      className="btn-mini btn-mini-edit"
-                      style={{ opacity: zoomScale >= MAX_ZOOM ? 0.4 : 1 }}
-                    >
-                      +
-                    </button>
-                    {zoomScale > MIN_ZOOM && (
-                      <button
-                        type="button"
-                        title="Reset Zoom"
-                        onClick={handleResetZoom}
-                        className="btn-mini btn-mini-delete"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-
-                  {zoomScale > MIN_ZOOM && (
-                    <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
-                      Tarik peta ke segala arah untuk menggeser
-                    </span>
-                  )}
-                </div>
-
-                <div className="map-legend">
-                  <div className="legend-scale">
-                    <span>{DASHBOARD_CONFIG.lowLabel}</span>
-                    <span className="legend-swatch" style={{ backgroundColor: '#24334a' }} />
-                    <span className="legend-swatch" style={{ backgroundColor: '#38bdf8' }} />
-                    <span className="legend-swatch" style={{ backgroundColor: '#0ea5e9' }} />
-                    <span className="legend-swatch" style={{ backgroundColor: '#0284c7' }} />
-                    <span className="legend-swatch" style={{ backgroundColor: '#0369a1' }} />
-                    <span>{DASHBOARD_CONFIG.highLabel}</span>
-                  </div>
-
-                  <div className="legend-scale" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                      <span
-                        className="legend-dot"
-                        style={{ backgroundColor: '#10b981' }}
-                      />
-                      <span>&gt; 3 bulan</span>
-                    </span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                      <span
-                        className="legend-dot"
-                        style={{ backgroundColor: '#facc15' }}
-                      />
-                      <span>Sisa 2 bulan</span>
-                    </span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                      <span
-                        className="legend-dot"
-                        style={{ backgroundColor: '#ef4444' }}
-                      />
-                      <span>Sisa 1 bulan</span>
-                    </span>
-                    <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                      - Klik kabupaten/kota untuk kedip fokus
-                    </span>
-                  </div>
-                </div>
-              </div>
+              <BaliAdminMapClient
+                rows={cardFilteredRows as MapWilayahRecord[]}
+                countByKey={countByKey}
+                firstRowByRegionKey={
+                  firstRowByRegionKey as Record<string, MapWilayahRecord>
+                }
+                donutSourceRows={donutSourceRows as MapWilayahRecord[]}
+                donutScopeLabel={donutScopeLabel}
+                filterCertType={filterCertType}
+                filterRegencyKey={filterRegencyKey}
+                selectedId={selectedId}
+                lowLabel={DASHBOARD_CONFIG.lowLabel}
+                highLabel={DASHBOARD_CONFIG.highLabel}
+                onToggleCertType={handleToggleCertFromDonut}
+                onSelectRegion={(key) => {
+                  const nextRegKey = filterRegencyKey === key ? 'all' : key;
+                  setFilterRegencyKey(nextRegKey);
+                  setExpandedRegionKey(nextRegKey !== 'all' ? nextRegKey : null);
+                  setFocusedModalRegionKey(key);
+                }}
+                onSelectMarker={(id) => setSelectedId(id)}
+              />
             </div>
           </section>
 
@@ -1788,7 +1071,13 @@ export default function UserDashboardPage() {
                                           <td style={{ padding: '0.55rem 0.5rem', fontWeight: 600 }}>
                                             {item.notes || '-'}
                                           </td>
-                                          <td style={{ padding: '0.55rem 0.5rem', fontWeight: 700, color: '#38bdf8' }}>
+                                          <td
+                                            style={{
+                                              padding: '0.55rem 0.5rem',
+                                              fontWeight: 700,
+                                              color: '#38bdf8',
+                                            }}
+                                          >
                                             {getCertificationType(item) || '-'}
                                           </td>
                                           <td style={{ padding: '0.55rem 0.5rem', fontWeight: 600 }}>
@@ -1799,9 +1088,16 @@ export default function UserDashboardPage() {
                                           </td>
                                           <td style={{ padding: '0.55rem 0.5rem', color: '#cbd5e1' }}>
                                             <div>
-                                              {formatDateId(item.valid_from)} – {formatDateId(item.valid_until)}
+                                              {formatDateId(item.valid_from)} –{' '}
+                                              {formatDateId(item.valid_until)}
                                             </div>
-                                            <div style={{ fontSize: '0.69rem', fontWeight: 700, color: itemExpiry.color }}>
+                                            <div
+                                              style={{
+                                                fontSize: '0.69rem',
+                                                fontWeight: 700,
+                                                color: itemExpiry.color,
+                                              }}
+                                            >
                                               {itemExpiry.label}
                                             </div>
                                           </td>
@@ -1887,6 +1183,14 @@ export default function UserDashboardPage() {
             </div>
           </section>
         </div>
+
+        <RegionFocusModal
+          regionKey={focusedModalRegionKey}
+          onClose={() => setFocusedModalRegionKey(null)}
+          items={cardFilteredRows as MapWilayahRecord[]}
+          selectedId={selectedId}
+          onSelectMarker={(id) => setSelectedId(id)}
+        />
 
         {/* MODAL LOGIN ADMIN */}
         {pinModalOpen && (
