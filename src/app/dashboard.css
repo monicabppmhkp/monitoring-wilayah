@@ -832,19 +832,19 @@
 /* ===== Responsive Overrides (HP / Mobile) ===== */
 @media (max-width: 768px) {
   .dash-page {
-    padding: 0.95rem;
+    padding: 0.45rem 0.25rem;
   }
 
   .main-card {
-    padding: 1rem;
-    border-radius: 1rem;
+    padding: 0.7rem 0.55rem;
+    border-radius: 0.85rem;
   }
 
   .card-header {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.65rem;
-    margin-bottom: 1rem;
+    margin-bottom: 0.85rem;
   }
 
   .dash-actions {
@@ -857,10 +857,10 @@
   }
 
   .filter-bar-grid {
-    padding: 0 0 0.85rem;
+    padding: 0 0 0.75rem;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
+    gap: 0.45rem;
   }
 
   .filter-control {
@@ -878,15 +878,19 @@
   }
 
   .map-panel {
-    padding: 0.7rem;
+    padding: 0.25rem;
+    border-radius: 0.75rem;
     display: flex;
     flex-direction: column;
-    gap: 0.6rem;
+    gap: 0.5rem;
   }
 
   .map-svg {
     order: 1;
-    min-height: 290px;
+    width: 100%;
+    min-height: 240px;
+    transform: scale(1.42);
+    transform-origin: center center;
   }
 
   .map-tooltip {
@@ -908,7 +912,8 @@
     order: 4;
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.55rem;
+    gap: 0.5rem;
+    padding: 0.5rem 0.35rem 0.25rem;
   }
 
   .role-badge,
