@@ -236,7 +236,6 @@ function getExpiryInfo(validUntilStr: string | null | undefined): ExpiryInfo {
 
   const daysLeft = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 
-  // Merah: sisa <= 1 bulan (<= 30 hari / sudah habis)
   if (daysLeft <= 30) {
     return {
       status: 'red',
@@ -250,7 +249,6 @@ function getExpiryInfo(validUntilStr: string | null | undefined): ExpiryInfo {
     };
   }
 
-  // Kuning: sisa ~2 bulan (31 - 90 hari)
   if (daysLeft <= 90) {
     return {
       status: 'yellow',
@@ -261,7 +259,6 @@ function getExpiryInfo(validUntilStr: string | null | undefined): ExpiryInfo {
     };
   }
 
-  // Hijau: lebih dari 3 bulan (> 90 hari)
   return {
     status: 'green',
     daysLeft,
@@ -336,21 +333,7 @@ function CertDonutOverlayCard({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      style={{
-        position: 'absolute',
-        top: '0.75rem',
-        left: '0.75rem',
-        zIndex: 15,
-        width: minimized ? 'auto' : '228px',
-        maxWidth: 'calc(100% - 1.5rem)',
-        backgroundColor: 'rgba(7, 11, 20, 0.88)',
-        backdropFilter: 'blur(8px)',
-        border: '1px solid rgba(148, 163, 184, 0.24)',
-        borderRadius: '0.75rem',
-        padding: '0.65rem 0.75rem',
-        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.45)',
-        color: '#f8fafc',
-      }}
+      className={`cert-donut-card ${minimized ? 'is-minimized' : ''}`}
     >
       <div
         style={{
@@ -594,7 +577,6 @@ export default function UserDashboardPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredRow, setHoveredRow] = useState<WilayahRecord | null>(null);
 
-  // Modal & state Login Admin
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -999,7 +981,6 @@ export default function UserDashboardPage() {
       if (!pos) continue;
 
       const rawExpiry = getExpiryInfo(r.valid_until);
-      // Kedip hanya aktif jika kabupaten/kota terkait sedang diklik/difilter
       const isRegionFocused = filterRegencyKey !== 'all' && key === filterRegencyKey;
 
       markers.push({
@@ -1140,15 +1121,7 @@ export default function UserDashboardPage() {
             </div>
 
             {/* BAR FILTER */}
-            <div
-              style={{
-                padding: '0 1.25rem 0.95rem',
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: '0.65rem',
-                alignItems: 'center',
-              }}
-            >
+            <div className="filter-bar-grid">
               <select
                 aria-label="Filter Tahun"
                 value={filterYear}
@@ -1159,8 +1132,7 @@ export default function UserDashboardPage() {
                     setCustomYearInput('');
                   }
                 }}
-                className="form-input"
-                style={{ width: 'auto', minWidth: '130px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                className="form-input filter-control"
               >
                 <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
                   Semua Tahun
@@ -1188,8 +1160,7 @@ export default function UserDashboardPage() {
                   value={customYearInput}
                   onChange={(e) => setCustomYearInput(e.target.value)}
                   placeholder="Ketik tahun (mis. 2008)"
-                  className="form-input"
-                  style={{ width: '165px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                  className="form-input filter-control"
                 />
               )}
 
@@ -1197,8 +1168,7 @@ export default function UserDashboardPage() {
                 aria-label="Filter Bulan"
                 value={filterMonth}
                 onChange={(e) => setFilterMonth(e.target.value)}
-                className="form-input"
-                style={{ width: 'auto', minWidth: '150px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                className="form-input filter-control"
               >
                 <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
                   Semua Bulan
@@ -1218,8 +1188,7 @@ export default function UserDashboardPage() {
                 aria-label="Filter Jenis Sertifikat"
                 value={filterCertType}
                 onChange={(e) => setFilterCertType(e.target.value)}
-                className="form-input"
-                style={{ width: 'auto', minWidth: '185px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                className="form-input filter-control"
               >
                 <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
                   Semua Jenis Sertifikat
@@ -1243,8 +1212,7 @@ export default function UserDashboardPage() {
                   setFilterRegencyKey(val);
                   setExpandedRegionKey(val !== 'all' ? val : null);
                 }}
-                className="form-input"
-                style={{ width: 'auto', minWidth: '195px', padding: '0.42rem 0.7rem', fontSize: '0.78rem' }}
+                className="form-input filter-control"
               >
                 <option value="all" style={{ backgroundColor: '#0f172a', color: '#f8fafc' }}>
                   Semua Kabupaten / Kota
@@ -1264,7 +1232,7 @@ export default function UserDashboardPage() {
                 <button
                   type="button"
                   onClick={handleResetCardFilters}
-                  className="btn btn-secondary"
+                  className="btn btn-secondary filter-reset-btn"
                   style={{ padding: '0.42rem 0.75rem', fontSize: '0.76rem' }}
                 >
                   Reset Filter
@@ -1273,8 +1241,8 @@ export default function UserDashboardPage() {
             </div>
 
             {/* PETA FULL DENGAN GRAFIK DONUT DI UJUNG KIRI ATAS */}
-            <div style={{ padding: '0 1.25rem 1.25rem' }}>
-              <div className="map-panel" style={{ position: 'relative', width: '100%' }}>
+            <div className="map-stage-wrap">
+              <div className="map-panel" style={{ width: '100%' }}>
                 <CertDonutOverlayCard
                   items={donutSourceRows}
                   scopeLabel={donutScopeLabel}
@@ -1342,7 +1310,7 @@ export default function UserDashboardPage() {
                           ? 'grabbing'
                           : 'grab'
                         : 'default',
-                    touchAction: 'none',
+                    touchAction: zoomScale > MIN_ZOOM ? 'none' : 'pan-y',
                     userSelect: 'none',
                   }}
                   onPointerDown={handleMapPointerDown}
@@ -1444,6 +1412,7 @@ export default function UserDashboardPage() {
                     gap: '0.5rem',
                     marginTop: '0.5rem',
                     marginBottom: '0.25rem',
+                    flexWrap: 'wrap',
                   }}
                 >
                   <div
@@ -1543,7 +1512,7 @@ export default function UserDashboardPage() {
                       <span>Sisa 1 bulan</span>
                     </span>
                     <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                      • Klik kabupaten/kota untuk kedip fokus
+                      - Klik kabupaten/kota untuk kedip fokus
                     </span>
                   </div>
                 </div>
@@ -1571,7 +1540,7 @@ export default function UserDashboardPage() {
               </div>
             </div>
 
-            <div style={{ padding: '0 1.25rem 1.25rem' }}>
+            <div className="map-stage-wrap">
               <div
                 style={{
                   display: 'flex',
